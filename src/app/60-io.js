@@ -75,6 +75,7 @@ window.addEventListener('keydown', e=>{
   else if (k === 'm') setMode(mode === 'measure' ? 'part' : 'measure');
   else if (k === 'v') $('btnExplode').click();
   else if (k === 'p') togglePlanes();
+  else if (k === 'w') toggleSketches();
   else if (k === 'd') $('btnDatum').click();
   else if (k === 'k' && mode === 'measure') measureKeep();
   else if ((k === 'delete' || k === 'backspace') && mode === 'measure') measureClear(true);
