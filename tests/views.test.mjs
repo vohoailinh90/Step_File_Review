@@ -362,6 +362,32 @@ test('reference planes: three, through the origin, covering the model and the or
   });
 });
 
+test('sketches: free curves and points are found, hidden and shown together; parts are untouched', () => {
+  const a = part(plate(), [0, 0, 0], 'A');
+  const g = new T.Group();
+  g.add(new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial()),
+        new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial()),
+        new T.Points(new T.BufferGeometry(), new T.PointsMaterial()));
+  withModel([a], () => {
+    v.ctx.__sk = g;
+    run('modelRoot.add(__sk); collectSketches(modelRoot);');
+    try {
+      assert.equal(run('sketches.length'), 3, 'a LineSegments, a Line and a Points');
+      assert.equal(run('sketches.includes(parts[0].mesh)'), false, 'a solid is not a sketch');
+      assert.equal(run('sketchesOn && sketches.every(o => o.visible)'), true, 'shown on load');
+      run('toggleSketches();');
+      assert.equal(run('!sketchesOn && sketches.every(o => !o.visible)'), true, 'W hides every one');
+      assert.equal(run('parts[0].mesh.visible && parts[0].visible'), true, 'the part stays shown');
+      run('collectSketches(modelRoot);');
+      assert.equal(run('sketches.every(o => !o.visible)'), true, 'hidden stays hidden for the next model');
+      run('toggleSketches();');
+      assert.equal(run('sketches.every(o => o.visible)'), true, 'and W shows them again');
+      run('collectSketches(null);');
+      assert.equal(run('sketches.length'), 0, 'cleared with the model');
+    } finally { run('modelRoot.remove(__sk); setSketches(true); collectSketches(null);'); }
+  });
+});
+
 test('the planes are named by the views that look square at them: XY Front, ZX Top, YZ Left', () => {
   const by = JSON.parse(run('JSON.stringify(PLANES.map(p => [p.name, p.label, p.n]))'));
   assert.deepEqual(by, [['YZ', 'Left', 0], ['ZX', 'Top', 1], ['XY', 'Front', 2]]);

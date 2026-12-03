@@ -62,6 +62,7 @@ On Windows, run the same commands in PowerShell or `cmd`. To pick the Python use
 | t23 | explode by typed X / Y / Z distances through the panel fields; the reference planes shown and hidden by the button and `P` |
 | t24 | the Plane panel: a plane through a shaft's axis at 30° from Top (its normal, Look with the axis upright, Keep → P1, a second one beside it, Clear); Normal to clicking a made plane and a shown reference plane |
 | t25 | Plane → Mode: Two axes: the plane through the shaft and the Ø16 hole (y = 0, 50 mm apart, Look, Keep), the Ø10 hole on the shaft's own line refused, back to Axis + angle |
+| t26 | Sketches: the wireframe curves of `asm_sketch.glb` are not parts; the toolbar button and `W` hide and show them; a model with none has the button disabled |
 
 t9–t19 were written against review findings on the measure / explode feature (PR #2). The `codexN` in a file name is the order the tests were written in; it does not match the review round number.
 
@@ -71,6 +72,7 @@ t9–t19 were written against review findings on the measure / explode feature (
 
 - `asm.step` — a plate (100 × 60 × 10, Ø10 and Ø16 holes, 1 mm chamfer, R5 corners), a stepped Ø20/Ø12 shaft with an R2 shoulder fillet and a Ø12 ball end, and a U-bracket rotated 30° with 20 mm between its inner walls. `asm_brep.glb` is it converted with B-rep data, as `stepview.py` does; `asm_plain.glb` is the same without.
 - `asm2.step` / `asm2_brep.glb` — two instances of one bolt and a lofted body with B-spline faces.
+- `asm_sketch.step` / `asm_sketch.glb` — `asm.step` with a second root product holding only wireframe geometry (a polyline and an R8 circle, a `GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION`, added by hand), converted by cascadio with B-rep data; the curves come out as a glTF LINES primitive. `tools/make_models.py` does not build it.
 - `plate.stl` — the plate alone as STL. `sheet_*.stl` are open sheets: a 40 × 20 rectangle meshed 4 × 2, the same as two bare triangles, and an R10 disc.
 
 `tools/make_models.py` rebuilds them with build123d and cascadio, using `stepview.py`'s normal tolerance. The GLB and STL files it writes are byte-identical to the committed ones; the STEP files differ only in the timestamp in their header. `--big` also writes `big.step` and `big_brep.glb`, the 401-part assembly for t6 and t7 (about 2 MB). These are not committed.

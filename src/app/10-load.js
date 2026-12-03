@@ -62,6 +62,7 @@ function clearModel(){
   if (modelRoot){ scene.remove(modelRoot); disposeTree(modelRoot); modelRoot = null; }
   if (edgeRoot){ scene.remove(edgeRoot); disposeTree(edgeRoot); edgeRoot = null; }
   edgesOn = false; $('btnEdges').classList.remove('active');
+  collectSketches(null);
   parts = []; bboxCached = null; $('parts').innerHTML = '';
 }
 function disposeTree(o){
@@ -141,6 +142,7 @@ function afterLoad(name, bytes, ms){
     bboxCached.getCenter(modelCenter);
     $('stBbox').textContent = [s.x,s.y,s.z].map(v=>L(v)).join(' × ') + ' mm';
   }
+  collectSketches(modelRoot);       // free curves: Sketches button / W (78-sketch.js)
   if (planesOn) buildPlanes();       // reference planes sized to this model (75-planes.js)
   setView('iso');
   buildPartList();

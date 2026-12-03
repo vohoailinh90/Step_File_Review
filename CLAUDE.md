@@ -41,13 +41,13 @@ upgrade edit every metadata file in `vendor/`; an invariant asks it about each o
 
 ## Where the code lives
 
-3,253 lines of application code, in one shared closure, split by concern:
+3,288 lines of application code, in one shared closure, split by concern:
 
 | file | lines | owns |
 |---|---|---|
 | `src/app/00-scene.js`    | 75  | renderer, scene, camera, lights, `unitScale` / `unitMm`, `L()`/`A2()`, framing (`frame(dir, up)`, the seven `VIEWS`, `setView`), annotation canvas |
 | `src/app/05-orbit.js`    | 56  | left-drag turning with no end stop: about Y sideways, on over the top up and down; damping, `orbitStop()` |
-| `src/app/10-load.js`     | 164 | `sameOrigin()` runtime URL guard, format sniffing and its units (`mmScale`), `TM_brep_faces` import, GLB/GLTF/STL load, dispose, load status |
+| `src/app/10-load.js`     | 167 | `sameOrigin()` runtime URL guard, format sniffing and its units (`mmScale`), `TM_brep_faces` import, GLB/GLTF/STL load, dispose, load status |
 | `src/app/20-parts.js`    | 42  | part list, visibility, isolate, hover |
 | `src/app/30-select.js`   | 97  | pick modes, raycast, `notClipped`, highlights that follow an exploded part |
 | `src/app/31-fit.js`      | 144 | vector helpers, `fitPlane` / `fitCylinder` / `fitSphere`, `eigSym3`, `solveLin` |
@@ -63,11 +63,12 @@ upgrade edit every metadata file in `vendor/`; an invariant asks it about each o
 | `src/app/47-move.js`     | 220 | a part moved along a picked axis (`moved`): Pick…, typed distance, the drag arrow |
 | `src/app/48-views.js`    | 81  | Normal to a face (`normalTo`, `faceViewDir`, `viewUp`), the Ctrl+1…8 view keys (`viewKey`) |
 | `src/app/50-section.js`  | 162 | section planes, plane-from-circle, stencil caps, per-part cuts while exploded |
-| `src/app/60-io.js`       | 163 | drag & drop, `/convert`, `/status`, screenshot, units toggle (`setUnitsRaw`), keyboard, autoload |
+| `src/app/60-io.js`       | 170 | drag & drop, `/convert`, `/status`, screenshot, units toggle (`setUnitsRaw`), keyboard, autoload |
 | `src/app/70-axes.js`     | 38  | the X / Y / Z triad in the corner of the view |
 | `src/app/75-planes.js`   | 100 | reference planes Front (XY) / Top (ZX) / Left (YZ) through the origin, their labels, Planes button / `P` |
 | `src/app/76-datum.js`    | 184 | plane through an axis turned by an angle from a reference (`datumNormal`), Plane panel / `D` and its Mode switch, `planeHit()` for Normal to |
 | `src/app/77-datum2.js`   | 73  | plane through two parallel axes (`twoAxisFit`), Mode: Two axes rows and hint |
+| `src/app/78-sketch.js`   | 32  | sketch / wireframe curves (`Line`, `LineSegments`, `Points`) outside the solids: `collectSketches`, Sketches button / `W` |
 | `src/ui/viewer.css`      | 119 | all styling |
 | `src/ui/layout.html`     | 161 | toolbar, sidebar, section / measure / explode panels, status bar |
 | `src/viewer.template.html` | — | the shell and the concatenation order |
@@ -253,7 +254,7 @@ a verdict all belong in a script — `tests/check_invariants.py` or
 **Mutation checking is the worked example.** A passing test proves nothing on its
 own; a test that would still pass with the behavior deleted reports safety that
 is not there. `tests/mutation_check.py` breaks each behavior and requires the
-suite to notice — 181 mutations, all currently caught. When you ship a fix with a
+suite to notice — 220 mutations, all currently caught. When you ship a fix with a
 test, add the mutation that would have caught it.
 
 This is not theoretical. The first version of this suite reported 20/20 caught

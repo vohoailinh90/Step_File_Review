@@ -243,6 +243,7 @@ select.btn option{background:var(--raised);color:var(--text)}
       <button class="btn collapsible" id="btnFit" aria-label="Fit" title="Fit model in view (F)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/><rect x="5.5" y="5.5" width="5" height="5" rx=".5"/></svg><span class="t">Fit</span></button>
       <button class="btn collapsible" id="btnEdges" aria-label="Edges" title="Toggle feature edges (E)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1.5 14 5v6l-6 3.5L2 11V5zM2 5l6 3.5L14 5M8 8.5v6"/></svg><span class="t">Edges</span></button>
       <button class="btn collapsible" id="btnPlanes" aria-label="Planes" aria-pressed="false" title="Show or hide the reference planes through the origin: Front (XY, blue), Top (ZX, green), Left (YZ, red) (P)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M1.5 10.5 6 7.5h8.5L10 10.5z"/><path d="M6 1.5v9M6 1.5 10 4v9"/></svg><span class="t">Planes</span></button>
+      <button class="btn collapsible" id="btnSketch" aria-label="Sketches" aria-pressed="false" disabled title="Show or hide sketch and wireframe curves (W)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 13.5 6 6l3 4 5-7.5"/><path d="M1.5 3.5h3M3 2v3" /></svg><span class="t">Sketches</span></button>
       <button class="btn collapsible" id="btnBg" aria-label="White BG" title="White background for reports (B)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"/><path class="fill" d="M8 2a6 6 0 0 1 0 12z"/></svg><span class="t">White BG</span></button>
     </div>
 
@@ -6057,6 +6058,7 @@ function clearModel(){
   if (modelRoot){ scene.remove(modelRoot); disposeTree(modelRoot); modelRoot = null; }
   if (edgeRoot){ scene.remove(edgeRoot); disposeTree(edgeRoot); edgeRoot = null; }
   edgesOn = false; $('btnEdges').classList.remove('active');
+  collectSketches(null);
   parts = []; bboxCached = null; $('parts').innerHTML = '';
 }
 function disposeTree(o){
@@ -6136,6 +6138,7 @@ function afterLoad(name, bytes, ms){
     bboxCached.getCenter(modelCenter);
     $('stBbox').textContent = [s.x,s.y,s.z].map(v=>L(v)).join(' × ') + ' mm';
   }
+  collectSketches(modelRoot);       // free curves: Sketches button / W (78-sketch.js)
   if (planesOn) buildPlanes();       // reference planes sized to this model (75-planes.js)
   setView('iso');
   buildPartList();
@@ -8564,6 +8567,7 @@ window.addEventListener('keydown', e=>{
   else if (k === 'm') setMode(mode === 'measure' ? 'part' : 'measure');
   else if (k === 'v') $('btnExplode').click();
   else if (k === 'p') togglePlanes();
+  else if (k === 'w') toggleSketches();
   else if (k === 'd') $('btnDatum').click();
   else if (k === 'k' && mode === 'measure') measureKeep();
   else if ((k === 'delete' || k === 'backspace') && mode === 'measure') measureClear(true);
@@ -9052,6 +9056,38 @@ function twoAxisSync(){
       : 'Through both axes, ' + L(f.dist) + MM() + ' apart' + (f.exact ? '' : ' (mesh)') + '.') +
       (a.part !== b.part ? ' They are on two parts: the plane is through them as assembled, and follows the first axis\'s part when the assembly is exploded.' : '');
   return true;
+}
+// ── Sketches ─────────────────────────────────────────────────
+// Curves and points a STEP carries outside any solid — sketches, construction and centre lines,
+// wireframe lettering, axis crosses — come out of cascadio as LINES / POINTS primitives, which the
+// glTF loader makes THREE.Line / LineSegments / Points. They are not parts: never listed, selected,
+// measured, cut or exploded. Toolbar Sketches or W shows or hides all of them at once; the choice
+// carries over to the next model. The button is disabled when the model has none. Hidden curves
+// still count in the bounding box, read once on load (10-load.js), so no reported number changes.
+let sketches = [], sketchesOn = true;
+$('btnSketch').addEventListener('click', toggleSketches);
+function toggleSketches(){
+  if (!sketches.length){ if (modelRoot) toast('This model has no sketch curves'); return; }
+  setSketches(!sketchesOn);
+  toast(sketchesOn ? 'Sketch curves shown' : 'Sketch curves hidden');
+}
+function setSketches(on){
+  sketchesOn = on;
+  sketches.forEach(o => { o.visible = on; });
+  const b = $('btnSketch'), has = sketches.length > 0;
+  b.classList.toggle('active', has && on);
+  b.setAttribute('aria-pressed', has && on ? 'true' : 'false');
+}
+// Called by afterLoad (10-load.js) with the new model, and by clearModel with none.
+function collectSketches(root){
+  sketches = [];
+  if (root) root.traverse(o => { if (o.isLine || o.isPoints) sketches.push(o); });
+  const b = $('btnSketch');
+  b.disabled = !sketches.length;
+  b.title = sketches.length
+    ? 'Show or hide the ' + sketches.length + ' sketch / wireframe curve set' + (sketches.length > 1 ? 's' : '') + ' in this model (W)'
+    : 'Show or hide sketch and wireframe curves (W) — this model has none';
+  setSketches(sketchesOn);
 }
 })();
 </script>
