@@ -20,7 +20,10 @@ async function launch(){
 async function openModel(browser, model, name, page = 'viewer_test.html', vp = {width:1400, height:900}){
   const pg = await browser.newPage({viewport:vp, acceptDownloads:true});
   const errors = [];
-  pg.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.type() + ': ' + m.text()); });
+  // Not the viewer's: the software GL driver's performance notes ("GPU stall due to ReadPixels"), which come
+  // from how headless Chromium puts the page together. Any other warning, a WebGL error included, is kept.
+  const driverNote = /GL Driver Message \(OpenGL, Performance, .*GPU stall due to ReadPixels/;
+  pg.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !driverNote.test(m.text())) errors.push(m.type() + ': ' + m.text()); });
   pg.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await pg.goto(BASE + page + '?model=/models/' + model + '&name=' + encodeURIComponent(name || model));
   await pg.waitForFunction(() => window.__qs && __qs.parts.length > 0 && document.getElementById('drop').classList.contains('hidden'), null, {timeout:30000});
