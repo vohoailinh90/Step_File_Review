@@ -46,7 +46,7 @@ function resize(){
 }
 new ResizeObserver(resize).observe(viewport);
 resize();
-renderer.setAnimationLoop(()=>{ orbitStep(); controls.update(); renderer.render(scene, camera); drawAnnotLive(); drawAxes(); });
+renderer.setAnimationLoop(()=>{ orbitStep(); controls.update(); renderer.render(scene, camera); drawAnnotLive(); drawAxes(); hideBtnFrame(); });
 
 // ── Framing ──────────────────────────────────────────────────
 function computeBBox(){

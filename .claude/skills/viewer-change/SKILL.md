@@ -18,7 +18,9 @@ application code at the bottom, split into `src/app/`.
 | mouse rotation: turning, the end stop at the poles, its damping | `src/app/05-orbit.js` |
 | units, `L()` / `A2()` scaling, `unitScale` | `src/app/00-scene.js` |
 | opening a file, format sniffing, GLB/GLTF/STL, load status, dispose | `src/app/10-load.js` |
-| part list rows, hide/show, isolate, invert, hover highlight | `src/app/20-parts.js` |
+| part rows, hide/show, isolate, invert, hover highlight | `src/app/20-parts.js` |
+| the assembly tree: nesting, sub-assembly names, a branch's eye, open / close | `src/app/21-tree.js` (names a STEP leaves out: `name_assemblies` in `stepview.py`) |
+| the Hide / Show button in the 3D view | `src/app/79-hidebtn.js` |
 | click-to-select, Part/Face/Edge/Measure modes, raycast, highlights | `src/app/30-select.js` |
 | plane / cylinder / sphere fitting to mesh vertices | `src/app/31-fit.js` |
 | what counts as one face: B-rep ids, index connectivity, 20° break | `src/app/32-faces.js` |

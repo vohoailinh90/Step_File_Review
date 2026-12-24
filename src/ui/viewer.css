@@ -93,6 +93,21 @@ select.btn option{background:var(--raised);color:var(--text)}
 .part .eye{width:14px;height:14px;flex-shrink:0;color:var(--muted)}
 .part .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .part .tri{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--subtle);flex-shrink:0;font-variant-numeric:tabular-nums}
+/* A sub-assembly of the tree: its row, then its contents indented under a guide line */
+.asmrow{display:flex;align-items:center;gap:4px;min-height:28px;padding:2px 12px 2px 6px;cursor:pointer;user-select:none}
+.asmrow:hover{background:var(--raised)}
+.asmrow button{display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;flex-shrink:0;background:none;border:0;border-radius:var(--r-sm);color:var(--muted);cursor:pointer}
+.asmrow button:hover{background:var(--hover);color:var(--text)}
+.asmrow button:focus-visible{outline:2px solid var(--focus);outline-offset:-1px}
+.asmrow svg{width:14px;height:14px}
+.asmrow .twist svg{transition:transform .12s}
+.asmrow.open .twist svg{transform:rotate(90deg)}
+.asmrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
+.asmrow .cnt{font-family:var(--mono);font-size:10px;color:var(--subtle);flex-shrink:0;font-variant-numeric:tabular-nums}
+.asmrow.hiddenpart{opacity:.45}
+.asmrow.partial .vis{opacity:.5}
+.kids{margin-left:15px;border-left:1px solid var(--border)}
+.kids[hidden]{display:none}
 #sidefoot{padding:8px 10px;border-top:1px solid var(--border);display:flex;gap:6px}
 #sidefoot .btn{flex:1}
 
@@ -173,6 +188,10 @@ select.btn option{background:var(--raised);color:var(--text)}
 #measurepanel .hint{font-family:var(--sans);color:var(--muted);line-height:1.5;margin-top:6px}
 #annot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
 #axes{position:absolute;left:8px;bottom:8px;width:110px;height:110px;pointer-events:none;z-index:1}
+
+/* Hide / Show next to the part clicked in the view: 84 x 28, as 79-hidebtn.js keeps it inside the view */
+#btnHidePart{position:absolute;left:0;top:0;width:84px;z-index:6;box-shadow:var(--shadow)}
+#btnHidePart[hidden]{display:none}
 
 #spin{position:absolute;inset:0;display:none;align-items:center;justify-content:center;gap:10px;background:rgba(244,246,249,.72);z-index:10;font-family:var(--mono);font-size:12px;color:var(--accent-strong);font-variant-numeric:tabular-nums}
 #spin.show{display:flex}

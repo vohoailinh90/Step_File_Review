@@ -31,6 +31,7 @@ const TESTS = [
   ['t24', 't24_datum.js'],
   ['t25', 't25_datum_two_axes.js'],
   ['t26', 't26_sketches.js'],
+  ['t27', 't27_tree_hide.js'],
 ];
 const REPORT_ONLY = new Set(['t1', 't6']);         // print figures, assert nothing
 

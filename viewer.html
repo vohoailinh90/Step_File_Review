@@ -101,6 +101,21 @@ select.btn option{background:var(--raised);color:var(--text)}
 .part .eye{width:14px;height:14px;flex-shrink:0;color:var(--muted)}
 .part .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .part .tri{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--subtle);flex-shrink:0;font-variant-numeric:tabular-nums}
+/* A sub-assembly of the tree: its row, then its contents indented under a guide line */
+.asmrow{display:flex;align-items:center;gap:4px;min-height:28px;padding:2px 12px 2px 6px;cursor:pointer;user-select:none}
+.asmrow:hover{background:var(--raised)}
+.asmrow button{display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;flex-shrink:0;background:none;border:0;border-radius:var(--r-sm);color:var(--muted);cursor:pointer}
+.asmrow button:hover{background:var(--hover);color:var(--text)}
+.asmrow button:focus-visible{outline:2px solid var(--focus);outline-offset:-1px}
+.asmrow svg{width:14px;height:14px}
+.asmrow .twist svg{transition:transform .12s}
+.asmrow.open .twist svg{transform:rotate(90deg)}
+.asmrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
+.asmrow .cnt{font-family:var(--mono);font-size:10px;color:var(--subtle);flex-shrink:0;font-variant-numeric:tabular-nums}
+.asmrow.hiddenpart{opacity:.45}
+.asmrow.partial .vis{opacity:.5}
+.kids{margin-left:15px;border-left:1px solid var(--border)}
+.kids[hidden]{display:none}
 #sidefoot{padding:8px 10px;border-top:1px solid var(--border);display:flex;gap:6px}
 #sidefoot .btn{flex:1}
 
@@ -181,6 +196,10 @@ select.btn option{background:var(--raised);color:var(--text)}
 #measurepanel .hint{font-family:var(--sans);color:var(--muted);line-height:1.5;margin-top:6px}
 #annot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
 #axes{position:absolute;left:8px;bottom:8px;width:110px;height:110px;pointer-events:none;z-index:1}
+
+/* Hide / Show next to the part clicked in the view: 84 x 28, as 79-hidebtn.js keeps it inside the view */
+#btnHidePart{position:absolute;left:0;top:0;width:84px;z-index:6;box-shadow:var(--shadow)}
+#btnHidePart[hidden]{display:none}
 
 #spin{position:absolute;inset:0;display:none;align-items:center;justify-content:center;gap:10px;background:rgba(244,246,249,.72);z-index:10;font-family:var(--mono);font-size:12px;color:var(--accent-strong);font-variant-numeric:tabular-nums}
 #spin.show{display:flex}
@@ -270,7 +289,7 @@ select.btn option{background:var(--raised);color:var(--text)}
 
   <div id="main">
     <div id="sidebar" class="hidden">
-      <div id="sidehead"><span>Assembly parts</span><span id="partcount"></span></div>
+      <div id="sidehead"><span>Assembly tree</span><span id="partcount"></span></div>
       <div id="parts"></div>
       <div id="sidefoot">
         <button class="btn" id="btnShowAll">Show all</button>
@@ -282,6 +301,8 @@ select.btn option{background:var(--raised);color:var(--text)}
       <canvas id="canvas3d"></canvas>
       <canvas id="annot"></canvas>
       <canvas id="axes" aria-label="Axes X, Y, Z"></canvas>
+
+      <button class="btn" id="btnHidePart" hidden><span id="hidePartText">Hide</span><kbd>H</kbd></button>
 
       <div id="info"></div>
 
@@ -5849,7 +5870,7 @@ function resize(){
 }
 new ResizeObserver(resize).observe(viewport);
 resize();
-renderer.setAnimationLoop(()=>{ orbitStep(); controls.update(); renderer.render(scene, camera); drawAnnotLive(); drawAxes(); });
+renderer.setAnimationLoop(()=>{ orbitStep(); controls.update(); renderer.render(scene, camera); drawAnnotLive(); drawAxes(); hideBtnFrame(); });
 
 // ── Framing ──────────────────────────────────────────────────
 function computeBBox(){
@@ -6001,10 +6022,21 @@ const gltfLoader = new THREE.GLTFLoader(), stlLoader = new THREE.STLLoader();
 // (glTF extension TM_brep_faces, mesh-local metres). Registered as a plugin so the loader
 // doesn't copy it into userData — and deep-clone it for every instance of a part — but
 // hangs it once on the shared geometry.
-gltfLoader.register(parser => ({
+gltfLoader.register(parser => {
+  // Which node of the file an object is, and what that node calls it. The loader's own record is one
+  // object shared by every instance of a mesh, so it names the last instance for all of them.
+  const load = parser.loadNode.bind(parser);
+  parser.loadNode = i => load(i).then(o => {
+    const def = parser.json.nodes[i];
+    o.userData.nodeIndex = i; o.userData.name = def.name;
+    o.userData.qsProduct = def.extras && def.extras.qsProduct;
+    return o;
+  });
+  return {
   name:'TM_brep_faces',
   afterRoot(result){
     const jobs = [];
+    fileOrder(result.scene, parser);
     result.scene.traverse(o => {
       if (!o.isMesh || o.geometry.userData.brep !== undefined) return;
       const geo = o.geometry, ref = parser.associations.get(o);
@@ -6021,7 +6053,29 @@ gltfLoader.register(parser => ({
     });
     return Promise.all(jobs);
   }
-}));
+  };
+});
+
+// GLTFLoader attaches nodes as they finish loading, not in the file's order: put every node's children
+// back in the order of the glTF, which is the STEP's, for the assembly tree (21-tree.js). A mesh also
+// keeps its own name, the STEP product's: its node carries the name of the instance. A part with colours on
+// single faces comes as one mesh in several pieces, a THREE.Mesh each under one group: `piece` marks them.
+function fileOrder(root, parser){
+  const json = parser.json, idx = o => o.userData.nodeIndex;
+  root.traverse(o => {
+    const i = idx(o), sc = (json.scenes || [])[json.scene || 0];
+    const kids = o === root ? sc && sc.nodes : i !== undefined && json.nodes[i].children;
+    if (kids){
+      const at = new Map(kids.map((k, j) => [k, j])), pos = c => { const j = at.get(idx(c)); return j === undefined ? -1 : j; };
+      o.children.sort((a, b) => pos(a) - pos(b));      // -1: the node's own primitives stay first
+    }
+    const r = parser.associations.get(o);
+    if (!o.isMesh || !r || r.meshes === undefined) return;
+    const def = json.meshes[r.meshes];
+    o.userData.meshName = def.name;
+    if (def.primitives.length > 1){ o.userData.piece = true; o.parent.userData.meshName = def.name; }
+  });
+}
 
 // The viewer is air-gapped. tests/check_invariants.py checks every URL written
 // in source; a URL that only exists at RUNTIME -- a ?model= query, a buffer or
@@ -6120,8 +6174,8 @@ function afterLoad(name, bytes, ms){
       // restMatrix: where the part sits assembled. Exploding only moves it by `offset` -- which
       // includes `moved`, its own move along a picked axis -- and measurements are always taken
       // on the assembled geometry.
-      parts.push({mesh:n, name:n.name || (n.parent && n.parent.name) || ('part_'+parts.length),
-                  tris:t, visible:true, rowEl:null, edges:null, moved:new THREE.Vector3(),
+      parts.push({mesh:n, name:nodeLabel(n.userData.piece ? n.parent : n) || nodeLabel(n) || n.name || (n.parent && n.parent.name) || ('part_'+parts.length),
+                  tris:t, visible:true, rowEl:null, branches:[], edges:null, moved:new THREE.Vector3(),
                   restMatrix:n.matrixWorld.clone(), restCenter:new THREE.Vector3(), offset:new THREE.Vector3(),
                   clip:new THREE.Plane()});                     // its cut: the section plane, moved with it
     }
@@ -6131,6 +6185,7 @@ function afterLoad(name, bytes, ms){
     if (!g.boundingBox) g.computeBoundingBox();
     g.boundingBox.getCenter(p.restCenter).applyMatrix4(p.restMatrix);
   });
+  joinPieces();                      // the pieces of one part act as one (20-parts.js)
   bboxCached = computeBBox();
   if (bboxCached){
     const s = bboxCached.getSize(new THREE.Vector3());
@@ -6150,12 +6205,12 @@ function afterLoad(name, bytes, ms){
   convertMs = 0;
   $('loadtime').classList.remove('empty');
   document.title = name + ' — QuickSTEP';
-  $('stParts').textContent = parts.length;
+  $('stParts').textContent = partCount();
   $('stTris').textContent = Math.round(tris).toLocaleString();
   $('stSize').textContent = bytes > 1e6 ? (bytes/1e6).toFixed(1)+' MB' : Math.round(bytes/1e3)+' kB';
   $('drop').classList.add('hidden');
   spin(false);
-  if (parts.length > 1){ $('sidebar').classList.remove('hidden'); $('btnParts').classList.add('active'); }
+  if (partCount() > 1){ $('sidebar').classList.remove('hidden'); $('btnParts').classList.add('active'); }
   // caps get expensive on very large assemblies — start off there
   capsWanted = parts.length <= 400;
   $('btnCaps').classList.toggle('active', capsWanted);
@@ -6163,44 +6218,70 @@ function afterLoad(name, bytes, ms){
 
 // ── Part list ────────────────────────────────────────────────
 const EYE = '<svg class="eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
-function buildPartList(){
-  const box = $('parts'); box.innerHTML = '';
-  $('partcount').textContent = parts.length;
-  parts.forEach(p=>{
-    const row = document.createElement('div');
-    row.className = 'part'; row.tabIndex = 0;
-    row.innerHTML = EYE + '<span class="nm"></span><span class="tri"></span>';
-    row.querySelector('.nm').textContent = p.name;
-    row.querySelector('.tri').textContent = p.tris >= 1000 ? Math.round(p.tris/1000)+'k' : p.tris;
-    row.title = p.name;
-    row.addEventListener('click', e=>{
-      if ((e.ctrlKey || e.metaKey) && $('explodepanel').classList.contains('show')){ explodeToggle(p); return; }
-      selectPart(p, false); setPartVisible(p, !p.visible);
-    });
-    row.addEventListener('dblclick', ()=> isolate(p));
-    row.addEventListener('mouseenter', ()=> hover(p, true));
-    row.addEventListener('mouseleave', ()=> hover(p, false));
-    p.rowEl = row; box.appendChild(row);
+// A part with colours on single faces is several meshes, one entry of `parts` each, since a pick, a cut and
+// a measurement work on a mesh. To the user it is one part: the first piece (`lead`) stands for it in the
+// tree, the selection and the explode set, and hiding, tinting and moving it take all of `body`.
+const leadOf = p => p.lead || p, bodyOf = p => leadOf(p).body || [p];
+function partCount(){ return parts.filter(p => leadOf(p) === p).length; }
+function joinPieces(){
+  const groups = new Map();
+  parts.forEach(p => {
+    if (!p.mesh.userData.piece) return;
+    const g = groups.get(p.mesh.parent);
+    if (g) g.push(p); else groups.set(p.mesh.parent, [p]);
   });
+  groups.forEach(body => {
+    const lead = body[0], box = new THREE.Box3();
+    body.forEach(p => {
+      box.union(p.mesh.geometry.boundingBox);          // the pieces share one placement
+      p.lead = lead; p.body = body; p.moved = lead.moved; p.restCenter = lead.restCenter;
+    });
+    box.getCenter(lead.restCenter).applyMatrix4(lead.restMatrix);
+  });
+}
+function bodyTris(p){ return bodyOf(p).reduce((n, q) => n + q.tris, 0); }
+function partRow(p){                 // one part's row; the tree (21-tree.js) places it
+  const row = document.createElement('div');
+  row.className = 'part'; row.tabIndex = 0;
+  row.innerHTML = EYE + '<span class="nm"></span><span class="tri"></span>';
+  row.querySelector('.nm').textContent = p.name;
+  const tris = bodyTris(p);
+  row.querySelector('.tri').textContent = tris >= 1000 ? Math.round(tris/1000)+'k' : tris;
+  row.title = p.name;
+  row.addEventListener('click', e=>{
+    if ((e.ctrlKey || e.metaKey) && $('explodepanel').classList.contains('show')){ explodeToggle(p); return; }
+    selectPart(p, false); setPartVisible(p, !p.visible);
+  });
+  row.addEventListener('dblclick', ()=> isolate(p));
+  row.addEventListener('mouseenter', ()=> hover(p, true));
+  row.addEventListener('mouseleave', ()=> hover(p, false));
+  bodyOf(p).forEach(q => { q.rowEl = row; });
+  return row;
 }
 // batch: the caller changes several parts and calls visibilityChanged() once after.
 function setPartVisible(p, v, batch){
+  p = leadOf(p);
   const was = p.visible;
-  p.visible = v; p.mesh.visible = v;
+  bodyOf(p).forEach(q => {
+    q.visible = v; q.mesh.visible = v;
+    if (q.edges) q.edges.visible = v && edgesOn;
+    if (q.capBack){ q.capBack.visible = v; q.capFront.visible = v; q.capQuad.visible = v; }
+  });
   p.rowEl.classList.toggle('hiddenpart', !v);
-  if (p.edges) p.edges.visible = v && edgesOn;
-  if (p.capBack){ p.capBack.visible = v; p.capFront.visible = v; p.capQuad.visible = v; }
+  if (was !== v) branchCount(p, v ? 1 : -1);           // its sub-assemblies' eyes (21-tree.js)
   if (!batch && was !== v) visibilityChanged();
 }
 // A typed explode distance in scope All scales to the visible parts (46-explode.js): follow the new set.
 function visibilityChanged(){ if (explodeDist.lengthSq() > 0 && explodeScope === 'all') applyExplode(); }
-function isolate(p){
-  const onlyOne = parts.every(q => (q===p) === q.visible);
-  parts.forEach(q => setPartVisible(q, onlyOne ? true : q === p, true));
+function isolate(p){ isolateParts([p]); }
+function isolateParts(list){         // show only these; asked again, show everything
+  const set = new Set(list.map(leadOf)), keep = {has:q => set.has(leadOf(q))};
+  const only = parts.every(q => keep.has(q) === q.visible);
+  parts.forEach(q => setPartVisible(q, only || keep.has(q), true));
   visibilityChanged();
 }
 let hovered = null;
-function emis(p, hex){ const m = p.mesh.material; if (m && m.emissive) m.emissive.setHex(hex); }
+function emis(p, hex){ bodyOf(p).forEach(q => { const m = q.mesh.material; if (m && m.emissive) m.emissive.setHex(hex); }); }
 function baseEmis(p){ return explodeSel.has(p) ? 0x00506a : 0; }   // a part picked for the explode keeps a teal tint
 function hover(p, on){
   if (hovered && hovered !== selected){ emis(hovered, baseEmis(hovered)); hovered.rowEl.classList.remove('highlight'); }
@@ -6208,11 +6289,93 @@ function hover(p, on){
   if (on && p !== selected){ emis(p, 0x4a3c00); p.rowEl.classList.add('highlight'); hovered = p; }
 }
 $('btnShowAll').addEventListener('click', ()=>{ parts.forEach(p => setPartVisible(p, true, true)); visibilityChanged(); });
-$('btnInvert').addEventListener('click', ()=>{ parts.forEach(p => setPartVisible(p, !p.visible, true)); visibilityChanged(); });
+$('btnInvert').addEventListener('click', ()=>{ parts.filter(p => leadOf(p) === p).forEach(p => setPartVisible(p, !p.visible, true)); visibilityChanged(); });
 $('btnParts').addEventListener('click', ()=>{
   $('sidebar').classList.toggle('hidden'); $('btnParts').classList.toggle('active');
 });
 
+// ── Assembly tree ────────────────────────────────────────────
+// The part list shows the STEP's own product structure: cascadio writes each sub-assembly as a glTF node
+// and the loader keeps them under modelRoot. Here a node with parts below it becomes a branch, a row that
+// opens and closes with its contents under it; a part is a leaf (partRow, 20-parts.js). `parts` stays the
+// flat list every other module works on; a part knows the branches it sits in (p.branches).
+const TWIST = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 5l7 7-7 7"/></svg>';
+const TREE_OPEN_MAX = 200;            // more parts than this: only the top of the tree starts open
+// The name the STEP gives a node. qsProduct: stepview.py's, the product name where the file left the
+// instance unnamed (SolidWorks does) and cascadio could only write its id, NAUO12. A file without it still
+// has the product name on its meshes. n.name is no use for show: three.js rewrites it (Bolt_M6_1).
+const PLACEHOLDER = /^(NAUO)?\d+$/;
+function nodeLabel(n){
+  const str = v => typeof v === 'string' ? v.trim() : '';
+  const u = n.userData || {}, own = str(u.name);
+  return str(u.qsProduct) || (own && !PLACEHOLDER.test(own) ? own : str(u.meshName) || own);
+}
+// What the tree shows for a node: its parts and its branches {label, items}, in file order. A node with no
+// name or no parts adds no level, nor does one that only wraps a part of the same name.
+function treeItems(n, byMesh){
+  const own = byMesh.get(n), items = own ? [own] : [];
+  for (const c of n.children) items.push(...treeItems(c, byMesh));
+  const label = nodeLabel(n);
+  if (!label || !items.length || (own && items.length === 1)) return items;
+  if (items.length === 1 && !items[0].items && items[0].name === label) return items;
+  return [{label, items}];
+}
+function buildPartList(){
+  const box = $('parts'); box.innerHTML = '';
+  $('partcount').textContent = partCount();
+  const byMesh = new Map(parts.filter(p => leadOf(p) === p).map(p => [p.mesh, p]));
+  const place = (items, into, up) => items.forEach(it => {
+    if (!it.items){ it.branches = up; into.appendChild(partRow(it)); up.forEach(b => b.parts.push(it)); return; }
+    const b = it;
+    b.parts = [];
+    branchRow(b); into.append(b.row, b.kids);
+    place(b.items, b.kids, [...up, b]);
+    b.shown = b.parts.length;
+    b.cnt.textContent = b.parts.length;
+    setBranchOpen(b, partCount() <= TREE_OPEN_MAX || !up.length);
+    branchSync(b);
+  });
+  place(modelRoot.children.flatMap(c => treeItems(c, byMesh)), box, []);
+}
+function branchRow(b){
+  const row = b.row = document.createElement('div');
+  b.kids = document.createElement('div'); b.kids.className = 'kids';
+  row.className = 'asmrow'; row.title = b.label;
+  const button = cls => { const e = document.createElement('button'); e.type = 'button'; e.className = cls; return e; };
+  b.twist = button('twist'); b.twist.innerHTML = TWIST;
+  b.vis = button('vis'); b.vis.innerHTML = EYE;
+  const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = b.label;
+  b.cnt = document.createElement('span'); b.cnt.className = 'cnt';
+  row.append(b.twist, b.vis, nm, b.cnt);
+  row.addEventListener('click', ()=> setBranchOpen(b, b.kids.hidden));
+  row.addEventListener('dblclick', ()=> isolateParts(b.parts));       // its two clicks left it open or closed as it was
+  b.vis.addEventListener('click', e=>{ e.stopPropagation(); toggleBranch(b); });
+  [b.twist, b.vis].forEach(e => e.addEventListener('dblclick', ev => ev.stopPropagation()));
+  row.addEventListener('mouseenter', ()=> hoverBranch(b, true));
+  row.addEventListener('mouseleave', ()=> hoverBranch(b, false));
+}
+function setBranchOpen(b, open){
+  b.kids.hidden = !open;
+  b.row.classList.toggle('open', open);
+  b.twist.setAttribute('aria-expanded', open ? 'true' : 'false');
+  b.twist.setAttribute('aria-label', (open ? 'Close ' : 'Open ') + b.label);
+}
+// The eye hides a sub-assembly that is all shown; one hidden in full or in part it shows whole.
+function toggleBranch(b){
+  const show = b.shown < b.parts.length;
+  b.parts.forEach(p => setPartVisible(p, show, true));
+  visibilityChanged();
+}
+function branchCount(p, d){ (p.branches || []).forEach(b => { b.shown += d; branchSync(b); }); }
+function branchSync(b){
+  const all = b.shown === b.parts.length;
+  b.row.classList.toggle('hiddenpart', b.shown === 0);
+  b.row.classList.toggle('partial', b.shown > 0 && !all);
+  b.vis.title = all ? 'Hide this sub-assembly' : 'Show this whole sub-assembly';
+  b.vis.setAttribute('aria-label', (all ? 'Hide ' : 'Show ') + b.label);
+}
+function hoverBranch(b, on){ b.parts.forEach(p => { if (p !== selected) emis(p, on ? 0x4a3c00 : baseEmis(p)); }); }
+function revealPart(p){ (p.branches || []).forEach(b => { if (b.kids.hidden) setBranchOpen(b, true); }); }
 // ── Selection ────────────────────────────────────────────────
 let mode = 'part';
 let selected = null;            // selected part
@@ -6255,14 +6418,16 @@ function clearSelection(){
   moveSync();                     // the explode panel moves the selected part
 }
 function selectPart(p, scroll){
-  if (selected === p) return;
+  p = p && leadOf(p);
+  if (selected === p){ if (p && scroll !== false) revealPart(p); return; }
   if (selected){ emis(selected, baseEmis(selected)); selected.rowEl.classList.remove('selected'); }
   selected = p;
   if (p){
     emis(p, 0x8a2a06);
     p.rowEl.classList.add('selected');
+    if (scroll !== false) revealPart(p);              // open the sub-assemblies it sits in (21-tree.js)
     if (scroll !== false) p.rowEl.scrollIntoView({block:'nearest'});
-    if ($('sidebar').classList.contains('hidden') && parts.length > 1){
+    if ($('sidebar').classList.contains('hidden') && partCount() > 1){
       $('sidebar').classList.remove('hidden'); $('btnParts').classList.add('active');
     }
   }
@@ -6311,9 +6476,11 @@ function pick(e){
   clearSubSelection();
   selectPart(part);
   if (mode === 'face') selectFace(part, hit.faceIndex, hit.point.clone().sub(part.offset));
-  else showInfo({title:'PART', rows:[['name', part.name], ['triangles', part.tris.toLocaleString()],
-                                     ['visible', part.visible ? 'yes' : 'no']],
-                 foot:'H hides it · I isolates it · click its row to toggle'});
+  else {
+    showInfo({title:'PART', rows:[['name', part.name], ['triangles', bodyTris(part).toLocaleString()]],
+              foot:'H hides it · I isolates it · click its row to toggle'});
+    hideBtnAt(part, hit.point);                       // the Hide button next to the click (79-hidebtn.js)
+  }
 }
 
 // ── Geometry helpers ─────────────────────────────────────────
@@ -7833,6 +8000,7 @@ function explodePickCancel(){
 }
 // Add a part to the picked group, or take it out; the first one picked switches the scope to Picked.
 function explodeToggle(p){
+  p = leadOf(p);
   if (explodeSel.has(p)) explodeSel.delete(p); else explodeSel.add(p);
   if (p.rowEl) p.rowEl.classList.toggle('expsel', explodeSel.has(p));
   if (p !== selected && p !== hovered) emis(p, baseEmis(p));
@@ -7877,7 +8045,7 @@ const _dspan = new THREE.Vector3();
 function distShift(p, out){
   out.set(0, 0, 0);
   if (explodeDist.lengthSq() === 0) return out;
-  if (explodeScope === 'picked') return explodeSel.has(p) ? out.copy(explodeDist) : out;
+  if (explodeScope === 'picked') return explodeSel.has(leadOf(p)) ? out.copy(explodeDist) : out;
   for (let i = 0; i < 3; i++){
     const span = _dspan.getComponent(i);
     // clamped: a hidden part beyond the visible span moves the full distance, never more (it would inflate Fit)
@@ -7930,7 +8098,7 @@ function applyExplode(){
   parts.forEach(p => { if (p.visible) for (let i = 0; i < 3; i++)
     _dspan.setComponent(i, Math.max(_dspan.getComponent(i), Math.abs(p.restCenter.getComponent(i) - modelCenter.getComponent(i)))); });
   parts.forEach(p=>{
-    if (group){ p.offset.copy(explodeSel.has(p) ? group : _zero).add(distShift(p, _ds)).add(p.moved); return; }
+    if (group){ p.offset.copy(explodeSel.has(leadOf(p)) ? group : _zero).add(distShift(p, _ds)).add(p.moved); return; }
     p.offset.subVectors(p.restCenter, modelCenter);
     if (k !== undefined) for (let i = 0; i < 3; i++) if (i !== k) p.offset.setComponent(i, 0);
     if (ax){ const s = p.offset.dot(ax); p.offset.copy(ax).multiplyScalar(s); }
@@ -9089,6 +9257,34 @@ function collectSketches(root){
     : 'Show or hide sketch and wireframe curves (W) — this model has none';
   setSketches(sketchesOn);
 }
+// ── Hide button in the view ──────────────────────────────────
+// Clicking a part in Part mode puts a Hide button beside the point clicked: the same as H. It stays with
+// the selection, so once the part is hidden the same button brings it back (Show). It follows its point as
+// the view turns or the part is exploded, and stands aside while another pick is on or the move arrow is
+// drawn on the part (47-move.js). A DOM button: never in a screenshot.
+const HIDE_W = 84, HIDE_H = 28, HIDE_GAP = 14, HIDE_EDGE = 6;       // px; the size is set in viewer.css
+let hideAnchor = null;                // {part, at}: the point clicked, on the assembled part
+const _hb = new THREE.Vector3();
+function hideBtnAt(part, pt){ hideAnchor = {part:leadOf(part), at:pt.clone().sub(part.offset)}; }
+// Where the button's corner goes, in px of the view, or null when it is not shown.
+function hideBtnPos(w, h){
+  if (hideAnchor && hideAnchor.part !== selected) hideAnchor = null;
+  if (!hideAnchor || mode !== 'part' || pickModeOn() || moveGizmoOn()) return null;
+  _hb.copy(hideAnchor.at).add(hideAnchor.part.offset).project(camera);
+  if (!(Math.abs(_hb.x) <= 1 && Math.abs(_hb.y) <= 1 && Math.abs(_hb.z) <= 1)) return null;    // out of view
+  const keep = (v, max) => Math.max(HIDE_EDGE, Math.min(max - HIDE_EDGE, v));
+  return {x:keep((_hb.x + 1) / 2 * w + HIDE_GAP, w - HIDE_W), y:keep((1 - _hb.y) / 2 * h - HIDE_GAP - HIDE_H, h - HIDE_H)};
+}
+function hideBtnFrame(){              // every frame, after the camera moved
+  const b = $('btnHidePart'), at = hideBtnPos(viewport.clientWidth, viewport.clientHeight);
+  if (b.hidden !== !at) b.hidden = !at;
+  if (!at) return;
+  b.style.left = fmt(at.x) + 'px'; b.style.top = fmt(at.y) + 'px';
+  const text = selected.visible ? 'Hide' : 'Show';
+  if ($('hidePartText').textContent !== text) $('hidePartText').textContent = text;
+  if (b.title !== text + ' ' + selected.name) b.title = text + ' ' + selected.name;
+}
+$('btnHidePart').addEventListener('click', ()=>{ if (selected) setPartVisible(selected, !selected.visible); });
 })();
 </script>
 </body>

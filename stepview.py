@@ -147,6 +147,131 @@ def _step_to_glb(cascadio, src: Path, tmp: Path, tol: tuple):
     cascadio.step_to_glb(str(src), str(tmp), tol_linear=tol[0], tol_angular=tol[1])
 
 
+# ---- Sub-assembly names ------------------------------------------------------
+# cascadio names a GLB node after the STEP *instance*. Where a CAD system leaves
+# the instance unnamed -- NEXT_ASSEMBLY_USAGE_OCCURRENCE('NAUO7',' ',' ',...) --
+# all it has is the id, so the assembly tree would read NAUO7 and the product
+# name ("Rail assy") is nowhere in the GLB. These functions read it from the STEP
+# and add it to the node as extras.qsProduct, which src/app/21-tree.js shows.
+_STR = rb"\s*('(?:[^']|'')*'|\$)\s*"
+_NAUO = re.compile(rb"NEXT_ASSEMBLY_USAGE_OCCURRENCE\s*\(" + _STR + b"," + _STR + b"," + _STR
+                   + rb",\s*#(\d+)\s*,\s*#(\d+)")
+# PRODUCT(id, name, ...); ..._FORMATION(id, description, #product); PRODUCT_DEFINITION(id, description, #formation)
+_PRODUCT = re.compile(rb"PRODUCT(_DEFINITION(?:_FORMATION\w*|_WITH_ASSOCIATED_DOCUMENTS)?)?\s*\("
+                      + _STR + b"," + _STR + rb",\s*(?:#(\d+))?")
+_ENTITY_ID = re.compile(rb"#(\d+)\s*=\s*$")
+_ESCAPE = re.compile(r"\\X2\\((?:[0-9A-Fa-f]{4})*)\\X0\\|\\X4\\((?:[0-9A-Fa-f]{8})*)\\X0\\"
+                     r"|\\X\\([0-9A-Fa-f]{2})|\\S\\(.)|\\(\\)")
+NAMES_MARK = b'"qsNames":1'           # in a GLB that has been through name_assemblies()
+
+
+def step_string(raw: bytes) -> str:
+    """A quoted STEP string as text: '' and the ISO 10303-21 escapes resolved."""
+    if raw == b"$":
+        return ""
+    raw = raw[1:-1].replace(b"''", b"'").replace(b"\r", b"").replace(b"\n", b"")
+    for enc in ("utf-8", "mbcs", "latin-1"):      # mbcs: this Windows PC's own code page, no codec elsewhere
+        try:
+            text = raw.decode(enc)
+            break
+        except (UnicodeDecodeError, LookupError):
+            pass
+
+    def plain(m):
+        if m[1] is not None:
+            return bytes.fromhex(m[1]).decode("utf-16-be", "replace")
+        if m[2] is not None:
+            return bytes.fromhex(m[2]).decode("utf-32-be", "replace")
+        return chr(int(m[3], 16)) if m[3] else chr(ord(m[4]) + 128) if m[4] else "\\"
+    return _ESCAPE.sub(plain, text).strip()
+
+
+def step_structure(step: bytes) -> tuple[dict, list]:
+    """({product definition: product name}, [(parent, child, instance name, unnamed)])."""
+    uses = []
+    for m in _NAUO.finditer(step):
+        ident, name, desc = (step_string(m[i]) for i in (1, 2, 3))
+        uses.append((m[4], m[5], desc or name or ident, not (desc or name)))
+    if not any(unnamed for *_, unnamed in uses):
+        return {}, uses                       # every instance has a name: nothing to add
+    names, formations, definitions = {}, {}, {}
+    for m in _PRODUCT.finditer(step):
+        ident = _ENTITY_ID.search(step[max(0, m.start() - 40):m.start()])
+        if not ident:
+            continue
+        if m[1] is None:
+            names[ident[1]] = step_string(m[3]) or step_string(m[2])
+        elif m[1].startswith(b"_DEFINITION_FORMATION"):
+            formations[ident[1]] = m[4]
+        else:
+            definitions[ident[1]] = m[4]
+    return {d: names.get(formations.get(f), "") for d, f in definitions.items()}, uses
+
+
+def with_product_names(glb: bytes, step: bytes) -> bytes:
+    """The GLB with extras.qsProduct on each node whose STEP instance has no name.
+
+    Walked from the top, so an id that a file uses again under another parent is
+    told apart by the parent. An id that still fits two products is left alone.
+    """
+    size = int.from_bytes(glb[12:16], "little")
+    if glb[:4] != b"glTF" or glb[16:20] != b"JSON":
+        raise ValueError("not a GLB")
+    doc = json.loads(glb[20:20 + size])
+    nodes = doc.get("nodes", [])
+    product, uses = step_structure(step)
+    by_name: dict = {}
+    for use in uses:
+        by_name.setdefault(use[2], []).append(use)
+    used = {child for _, child, _, _ in uses}
+    todo = []
+    for scene in doc.get("scenes", []):
+        for i in scene.get("nodes", []):
+            tops = [d for d, n in product.items() if d not in used and n == nodes[i].get("name", "").strip()]
+            todo.append((i, tops[0] if len(tops) == 1 else None))
+    while todo:
+        i, parent = todo.pop()
+        for c in nodes[i].get("children", []):
+            fits = [u for u in by_name.get(nodes[c].get("name", "").strip(), []) if parent in (None, u[0])]
+            children = {u[1] for u in fits}
+            label = {product.get(u[1], "") for u in fits}
+            if len(label) == 1 and all(u[3] for u in fits) and "" not in label:
+                nodes[c].setdefault("extras", {})["qsProduct"] = label.pop()
+            todo.append((c, children.pop() if len(children) == 1 else None))
+    doc["asset"].setdefault("extras", {})["qsNames"] = 1
+    text = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    rest = glb[20 + size:]
+    return (glb[:8] + (20 + len(text) + len(rest)).to_bytes(4, "little")
+            + len(text).to_bytes(4, "little") + b"JSON" + text + rest)
+
+
+def name_assemblies(glb: Path, step: Path | bytes):
+    """Add the product names to a GLB file, once; a cached one keeps its name and mesh.
+
+    So a cache made before this needs no reconversion. Names are a nicety: any
+    failure (an odd STEP, a cache file another process holds open on Windows)
+    leaves the GLB as it was, which still opens.
+    """
+    tmp = None
+    try:
+        with open(glb, "rb") as f:
+            head = f.read(20)
+            if NAMES_MARK in f.read(int.from_bytes(head[12:16], "little")):
+                return
+        data = with_product_names(glb.read_bytes(), step if isinstance(step, bytes) else step.read_bytes())
+        with tempfile.NamedTemporaryFile(dir=glb.parent, suffix=".partial", delete=False) as f:
+            tmp = Path(f.name)
+            f.write(data)
+        tmp.replace(glb)
+    except Exception:
+        try:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            pass                              # a virus scanner has it: a stray .partial, not a failed open
+
+
 def _tessellate(src: Path, out: Path, tol: tuple, label: str | None = None):
     try:
         import cascadio
@@ -158,6 +283,7 @@ def _tessellate(src: Path, out: Path, tol: tuple, label: str | None = None):
         _step_to_glb(cascadio, src, tmp, tol)
         if not tmp.exists() or tmp.stat().st_size == 0:
             raise RuntimeError("no geometry produced")
+        name_assemblies(tmp, src)
         tmp.replace(out)      # atomic: a failed run never leaves a bad cache entry
     except Exception as e:
         tmp.unlink(missing_ok=True)
@@ -174,6 +300,7 @@ def convert(path: Path, tol: tuple, force: bool = False, quality: str = "normal"
     key = hashlib.sha1(f"{path.resolve()}|{st.st_mtime_ns}|{st.st_size}|{tol}".encode()).hexdigest()[:16]
     out = CACHE_DIR / f"{path.stem}_{quality}_{key}.glb"
     if out.exists() and not force:
+        name_assemblies(out, path)
         print(f"[cache]   {path.name}  ->  {out.name}  (instant)")
         return out
 
@@ -217,6 +344,7 @@ def convert_bytes(data: bytes, name: str, quality: str) -> Path:
     stem = safe_stem(name)
     out = CACHE_DIR / f"{stem}_{quality}_{digest}.glb"
     if out.exists():
+        name_assemblies(out, data)
         print(f"[cache]   {name}  ->  {out.name}  (instant)")
         return out
 

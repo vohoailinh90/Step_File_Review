@@ -3,7 +3,7 @@
 The committed models are what the tests expect; run this only to change them.
 Needs build123d and cascadio (python -m pip install build123d cascadio).
 
-    python tools/make_models.py          # asm, asm2, plate.stl, the sheets
+    python tools/make_models.py          # asm, asm2, nested, plate.stl, the sheets
     python tools/make_models.py --big    # also big.step / big_brep.glb for t6 and t7 (~5 MB, not committed)
     python tools/make_models.py --out DIR
 
@@ -12,6 +12,7 @@ Dimensions are in millimetres; the tests check against them.
 import argparse
 import copy
 import math
+import re
 import struct
 import sys
 from pathlib import Path
@@ -81,6 +82,55 @@ def make_asm2(B, out: Path):
     print("wrote", out.name)
 
 
+def make_nested(B, out: Path):
+    """Sub-assemblies two deep: Machine > (Frame assy > (Base plate, 2 x Rail assy > (Rail body, 2 x Bolt M6)), Cover)."""
+    bolt = B.Cylinder(3, 20).solid()
+
+    def rail(y):
+        body = B.Box(80, 10, 10).solid()
+        body.label = "Rail body"
+        kids = [body]
+        for x in (-30, 30):
+            b = copy.copy(bolt).moved(B.Location((x, 0, 10)))
+            b.label = "Bolt M6"
+            kids.append(b)
+        return B.Compound(label="Rail assy", children=kids).move(B.Location((0, y, 10)))
+    plate = B.Box(100, 60, 10).solid()
+    plate.label = "Base plate"
+    cover = B.Box(100, 60, 3).solid().moved(B.Location((0, 0, 45)))
+    cover.label = "Cover"
+    frame = B.Compound(label="Frame assy", children=[plate, rail(-20), rail(20)])
+    B.export_step(B.Compound(label="Machine", children=[frame, cover]), str(out))
+    print("wrote", out.name)
+
+
+def blank_instances(step: Path, out: Path):
+    """The same STEP with its instances unnamed, as some CAD systems write it: ('NAUO7',' ',' ',...)."""
+    text = step.read_text(encoding="utf-8")
+    out.write_text(re.sub(r"(NEXT_ASSEMBLY_USAGE_OCCURRENCE)\('(\d+)','[^']*','[^']*'", r"\1('NAUO\2',' ',' '", text),
+                   encoding="utf-8")
+    print("wrote", out.name)
+
+
+def colour_faces(step: Path, out: Path):
+    """The same STEP with a colour on two faces of its first solid (Base plate): cascadio splits its mesh in three."""
+    text = step.read_text(encoding="utf-8")
+    ctx = re.search(r"#(\d+)\s*=\s*\(\s*GEOMETRIC_REPRESENTATION_CONTEXT", text)[1]
+    faces = re.findall(r"#(\d+)\s*=\s*ADVANCED_FACE", text)
+    n = max(int(x) for x in re.findall(r"#(\d+)\s*=", text))
+    add = ""
+    for face, rgb in zip(faces, ("1.,0.,0.", "0.,1.,0.")):
+        add += (f"#{n+1}=COLOUR_RGB('',{rgb});\n#{n+2}=FILL_AREA_STYLE_COLOUR('',#{n+1});\n"
+                f"#{n+3}=FILL_AREA_STYLE('',(#{n+2}));\n#{n+4}=SURFACE_STYLE_FILL_AREA(#{n+3});\n"
+                f"#{n+5}=SURFACE_SIDE_STYLE('',(#{n+4}));\n#{n+6}=SURFACE_STYLE_USAGE(.BOTH.,#{n+5});\n"
+                f"#{n+7}=PRESENTATION_STYLE_ASSIGNMENT((#{n+6}));\n#{n+8}=STYLED_ITEM('color',(#{n+7}),#{face});\n"
+                f"#{n+9}=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#{n+8}),#{ctx});\n")
+        n += 9
+    end = text.rindex("ENDSEC;")
+    out.write_text(text[:end] + add + text[end:], encoding="utf-8")
+    print("wrote", out.name)
+
+
 def make_big(B, out: Path):
     """401 parts: a 420 x 420 plate with 400 Ø8 holes and a Ø7.8 bolt in each (0.1 mm radial clearance)."""
     N = 20
@@ -144,6 +194,12 @@ def main():
     glb(out / "asm.step", out / "asm_plain.glb", brep=False)
     make_asm2(B, out / "asm2.step")
     glb(out / "asm2.step", out / "asm2_brep.glb")
+    make_nested(B, out / "nested.step")
+    glb(out / "nested.step", out / "nested.glb")
+    blank_instances(out / "nested.step", out / "nested_blank.step")
+    glb(out / "nested_blank.step", out / "nested_blank.glb")
+    colour_faces(out / "nested.step", out / "nested_colour.step")
+    glb(out / "nested_colour.step", out / "nested_colour.glb")
     B.export_stl(plate_body(B), str(out / "plate.stl"), tolerance=0.01, angular_tolerance=0.2)
     print("wrote plate.stl")
     make_sheets(out)
