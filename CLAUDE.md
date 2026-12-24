@@ -41,15 +41,16 @@ upgrade edit every metadata file in `vendor/`; an invariant asks it about each o
 
 ## Where the code lives
 
-3,288 lines of application code, in one shared closure, split by concern:
+3,463 lines of application code, in one shared closure, split by concern:
 
 | file | lines | owns |
 |---|---|---|
 | `src/app/00-scene.js`    | 75  | renderer, scene, camera, lights, `unitScale` / `unitMm`, `L()`/`A2()`, framing (`frame(dir, up)`, the seven `VIEWS`, `setView`), annotation canvas |
 | `src/app/05-orbit.js`    | 56  | left-drag turning with no end stop: about Y sideways, on over the top up and down; damping, `orbitStop()` |
-| `src/app/10-load.js`     | 167 | `sameOrigin()` runtime URL guard, format sniffing and its units (`mmScale`), `TM_brep_faces` import, GLB/GLTF/STL load, dispose, load status |
-| `src/app/20-parts.js`    | 42  | part list, visibility, isolate, hover |
-| `src/app/30-select.js`   | 97  | pick modes, raycast, `notClipped`, highlights that follow an exploded part |
+| `src/app/10-load.js`     | 201 | `sameOrigin()` runtime URL guard, format sniffing and its units (`mmScale`), `TM_brep_faces` import, GLB/GLTF/STL load, dispose, load status |
+| `src/app/20-parts.js`    | 78  | part rows, visibility, isolate, hover; the pieces of a part with coloured faces acting as one (`leadOf`, `bodyOf`) |
+| `src/app/21-tree.js`     | 82  | the assembly tree: `nodeLabel` (the STEP's name for a node), branches, their eye, open / close |
+| `src/app/30-select.js`   | 107  | pick modes, raycast, `notClipped`, highlights that follow an exploded part |
 | `src/app/31-fit.js`      | 144 | vector helpers, `fitPlane` / `fitCylinder` / `fitSphere`, `eigSym3`, `solveLin` |
 | `src/app/32-faces.js`    | 130 | `topology()`: face ids from B-rep data, index connectivity or the 20° break; `faceInfo` |
 | `src/app/33-surfaces.js` | 152 | B-rep surfaces, `onSurface`/`fitSurface`, hole vs boss, `faceEntity` (area), Face mode |
@@ -59,7 +60,7 @@ upgrade edit every metadata file in `vendor/`; an invariant asks it about each o
 | `src/app/43-relate.js`   | 231 | `relate()` — two picks' distances and angles; Keep/Clear; the measure panel |
 | `src/app/44-mindist.js`  | 155 | `minDistance()` — BVH over the picked triangles, the "(mesh)" minimum |
 | `src/app/45-annotate.js` | 99  | dimensions drawn on the model and into screenshots |
-| `src/app/46-explode.js`  | 194 | exploded view (`EXPLODE_MAX`, along X / Y / Z / Axis, typed X / Y / Z distances `explodeDist`, `exploded()`), feature-edge toggle |
+| `src/app/46-explode.js`  | 200 | exploded view (`EXPLODE_MAX`, along X / Y / Z / Axis, typed X / Y / Z distances `explodeDist`, `exploded()`), feature-edge toggle |
 | `src/app/47-move.js`     | 220 | a part moved along a picked axis (`moved`): Pick…, typed distance, the drag arrow |
 | `src/app/48-views.js`    | 81  | Normal to a face (`normalTo`, `faceViewDir`, `viewUp`), the Ctrl+1…8 view keys (`viewKey`) |
 | `src/app/50-section.js`  | 162 | section planes, plane-from-circle, stencil caps, per-part cuts while exploded |
@@ -69,10 +70,11 @@ upgrade edit every metadata file in `vendor/`; an invariant asks it about each o
 | `src/app/76-datum.js`    | 184 | plane through an axis turned by an angle from a reference (`datumNormal`), Plane panel / `D` and its Mode switch, `planeHit()` for Normal to |
 | `src/app/77-datum2.js`   | 73  | plane through two parallel axes (`twoAxisFit`), Mode: Two axes rows and hint |
 | `src/app/78-sketch.js`   | 32  | sketch / wireframe curves (`Line`, `LineSegments`, `Points`) outside the solids: `collectSketches`, Sketches button / `W` |
-| `src/ui/viewer.css`      | 119 | all styling |
-| `src/ui/layout.html`     | 161 | toolbar, sidebar, section / measure / explode panels, status bar |
+| `src/app/79-hidebtn.js`  | 28  | the Hide / Show button beside the part clicked in the view |
+| `src/ui/viewer.css`      | 219 | all styling |
+| `src/ui/layout.html`     | 252 | toolbar, sidebar, section / measure / explode panels, status bar |
 | `src/viewer.template.html` | — | the shell and the concatenation order |
-| `stepview.py`            | 443 | tessellation (with B-rep data), cache, CLI, loopback server |
+| `stepview.py`            | 571 | tessellation (with B-rep data), sub-assembly names (`name_assemblies`), cache, CLI, loopback server |
 
 `.claude/skills/viewer-change/SKILL.md` maps a symptom to a file. Use it.
 
@@ -254,7 +256,7 @@ a verdict all belong in a script — `tests/check_invariants.py` or
 **Mutation checking is the worked example.** A passing test proves nothing on its
 own; a test that would still pass with the behavior deleted reports safety that
 is not there. `tests/mutation_check.py` breaks each behavior and requires the
-suite to notice — 220 mutations, all currently caught. When you ship a fix with a
+suite to notice — 233 mutations, all currently caught. When you ship a fix with a
 test, add the mutation that would have caught it.
 
 This is not theoretical. The first version of this suite reported 20/20 caught

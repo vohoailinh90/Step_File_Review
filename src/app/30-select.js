@@ -40,14 +40,16 @@ function clearSelection(){
   moveSync();                     // the explode panel moves the selected part
 }
 function selectPart(p, scroll){
-  if (selected === p) return;
+  p = p && leadOf(p);
+  if (selected === p){ if (p && scroll !== false) revealPart(p); return; }
   if (selected){ emis(selected, baseEmis(selected)); selected.rowEl.classList.remove('selected'); }
   selected = p;
   if (p){
     emis(p, 0x8a2a06);
     p.rowEl.classList.add('selected');
+    if (scroll !== false) revealPart(p);              // open the sub-assemblies it sits in (21-tree.js)
     if (scroll !== false) p.rowEl.scrollIntoView({block:'nearest'});
-    if ($('sidebar').classList.contains('hidden') && parts.length > 1){
+    if ($('sidebar').classList.contains('hidden') && partCount() > 1){
       $('sidebar').classList.remove('hidden'); $('btnParts').classList.add('active');
     }
   }
@@ -96,8 +98,10 @@ function pick(e){
   clearSubSelection();
   selectPart(part);
   if (mode === 'face') selectFace(part, hit.faceIndex, hit.point.clone().sub(part.offset));
-  else showInfo({title:'PART', rows:[['name', part.name], ['triangles', part.tris.toLocaleString()],
-                                     ['visible', part.visible ? 'yes' : 'no']],
-                 foot:'H hides it · I isolates it · click its row to toggle'});
+  else {
+    showInfo({title:'PART', rows:[['name', part.name], ['triangles', bodyTris(part).toLocaleString()]],
+              foot:'H hides it · I isolates it · click its row to toggle'});
+    hideBtnAt(part, hit.point);                       // the Hide button next to the click (79-hidebtn.js)
+  }
 }
 

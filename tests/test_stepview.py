@@ -169,6 +169,102 @@ class ConvertFromUpload(TempCache):
                          "the uploaded temp file must not be left behind")
 
 
+MODELS = Path(__file__).resolve().parent / "browser" / "models"
+
+
+class SubAssemblyNames(TempCache):
+    """An instance the CAD system left unnamed gets its product's name from the STEP.
+
+    nested_blank.step holds ('NAUO7',' ',' ',...) instances; nested_blank.glb is what
+    cascadio makes of it, every node below the top named NAUO<n>.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.glb = (MODELS / "nested_blank.glb").read_bytes()
+        self.step = (MODELS / "nested_blank.step").read_bytes()
+
+    def tree(self, glb):
+        size = int.from_bytes(glb[12:16], "little")
+        doc = json.loads(glb[20:20 + size])
+
+        def show(i):
+            n = doc["nodes"][i]
+            name = n.get("extras", {}).get("qsProduct", n["name"])
+            return (name, [show(c) for c in n["children"]]) if "children" in n else name
+        return [show(i) for i in doc["scenes"][0]["nodes"]]
+
+    RAIL = ("Rail assy", ["Rail body", "Bolt M6", "Bolt M6"])
+    TREE = [("Machine", [("Frame assy", ["Base plate", RAIL, RAIL]), "Cover"])]
+
+    def test_unnamed_instances_get_their_product_names(self):
+        self.assertIn("NAUO", str(self.tree(self.glb)))
+        self.assertEqual(self.tree(stepview.with_product_names(self.glb, self.step)), self.TREE)
+
+    def test_the_glb_stays_well_formed_and_its_mesh_untouched(self):
+        out = stepview.with_product_names(self.glb, self.step)
+        size, was = (int.from_bytes(g[12:16], "little") for g in (out, self.glb))
+        self.assertEqual(int.from_bytes(out[8:12], "little"), len(out))
+        self.assertEqual(size % 4, 0)
+        self.assertEqual(out[20 + size:], self.glb[20 + was:])
+
+    def test_named_instances_are_left_as_they_are(self):
+        glb = stepview.with_product_names((MODELS / "nested.glb").read_bytes(),
+                                          (MODELS / "nested.step").read_bytes())
+        self.assertNotIn(b"qsProduct", glb)
+        self.assertEqual(self.tree(glb), self.TREE)
+
+    def test_an_id_used_again_under_another_parent_is_told_apart(self):
+        # give Cover (under Machine) the id Base plate has under Frame assy
+        cover, plate = "NAUO17", "NAUO7"
+        step = self.step.replace(f"'{cover}'".encode(), f"'{plate}'".encode())
+        self.assertNotEqual(step, self.step)
+        size = int.from_bytes(self.glb[12:16], "little")
+        head = self.glb[20:20 + size].replace(f'"{cover}"'.encode(), f'"{plate}" '.encode())
+        head = head.rstrip() + b" " * (-len(head.rstrip()) % 4)
+        glb = self.glb[:12] + len(head).to_bytes(4, "little") + b"JSON" + head + self.glb[20 + size:]
+        self.assertEqual(self.tree(stepview.with_product_names(glb, step)), self.TREE)
+
+    def test_step_strings(self):
+        for raw, text in ((b"'Khung \\X2\\1EAF\\X0\\ d''A'", "Khung \u1eaf d'A"), (b"$", ""), (b"' '", ""),
+                          (b"'\\S\\d \\X\\E9 a\\\\b'", "\u00e4 \u00e9 a\\b"), ("'\u30d5'".encode(), "\u30d5"),
+                          (b"'\xe9'", "\u00e9"), (b"'\\X2\\1EA\\X0\\ bad'", "\\X2\\1EA\\X0\\ bad")):
+            self.assertEqual(stepview.step_string(raw), text)
+
+    def test_a_cached_glb_is_named_without_converting_again(self):
+        first = stepview.convert_bytes(self.step, "nested.step", "normal")
+        first.write_bytes(self.glb)                     # a cache entry from before this feature
+        again = stepview.convert_bytes(self.step, "nested.step", "normal")
+        self.assertEqual((again, len(self.tess_calls)), (first, 1))
+        self.assertEqual(self.tree(again.read_bytes()), self.TREE)
+        src = self.write_step("n.step", self.step)
+        out = stepview.convert(src, (0.1, 0.5))
+        out.write_bytes(self.glb)
+        self.assertEqual(self.tree(stepview.convert(src, (0.1, 0.5)).read_bytes()), self.TREE)
+
+    def test_a_named_glb_is_not_written_again(self):
+        path = Path(self._tmp.name) / "a.glb"
+        path.write_bytes(self.glb)
+        stepview.name_assemblies(path, self.step)
+        with mock.patch.object(stepview, "with_product_names", side_effect=AssertionError("named twice")) as again:
+            stepview.name_assemblies(path, self.step)
+        again.assert_not_called()
+
+    def test_a_cache_file_that_cannot_be_replaced_still_opens(self):
+        # Windows refuses to replace a file another process holds open
+        path = Path(self._tmp.name) / "a.glb"
+        path.write_bytes(self.glb)
+        with mock.patch.object(stepview.Path, "replace", side_effect=PermissionError(13, "in use")):
+            stepview.name_assemblies(path, self.step)
+        self.assertEqual(path.read_bytes(), self.glb)
+        self.assertEqual([p.name for p in path.parent.glob("*.partial")], [])
+        denied = PermissionError(13, "in use")          # nor when the temporary file cannot be removed either
+        with mock.patch.object(stepview.Path, "replace", side_effect=denied), \
+                mock.patch.object(stepview.Path, "unlink", side_effect=denied):
+            stepview.name_assemblies(path, self.step)
+        self.assertEqual(path.read_bytes(), self.glb)
+
+
 class WindowsFilenameSafety(TempCache):
     """CLAUDE.md: Windows is the platform this runs on. Cache names must be legal there."""
 

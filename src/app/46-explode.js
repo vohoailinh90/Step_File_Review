@@ -55,6 +55,7 @@ function explodePickCancel(){
 }
 // Add a part to the picked group, or take it out; the first one picked switches the scope to Picked.
 function explodeToggle(p){
+  p = leadOf(p);
   if (explodeSel.has(p)) explodeSel.delete(p); else explodeSel.add(p);
   if (p.rowEl) p.rowEl.classList.toggle('expsel', explodeSel.has(p));
   if (p !== selected && p !== hovered) emis(p, baseEmis(p));
@@ -99,7 +100,7 @@ const _dspan = new THREE.Vector3();
 function distShift(p, out){
   out.set(0, 0, 0);
   if (explodeDist.lengthSq() === 0) return out;
-  if (explodeScope === 'picked') return explodeSel.has(p) ? out.copy(explodeDist) : out;
+  if (explodeScope === 'picked') return explodeSel.has(leadOf(p)) ? out.copy(explodeDist) : out;
   for (let i = 0; i < 3; i++){
     const span = _dspan.getComponent(i);
     // clamped: a hidden part beyond the visible span moves the full distance, never more (it would inflate Fit)
@@ -152,7 +153,7 @@ function applyExplode(){
   parts.forEach(p => { if (p.visible) for (let i = 0; i < 3; i++)
     _dspan.setComponent(i, Math.max(_dspan.getComponent(i), Math.abs(p.restCenter.getComponent(i) - modelCenter.getComponent(i)))); });
   parts.forEach(p=>{
-    if (group){ p.offset.copy(explodeSel.has(p) ? group : _zero).add(distShift(p, _ds)).add(p.moved); return; }
+    if (group){ p.offset.copy(explodeSel.has(leadOf(p)) ? group : _zero).add(distShift(p, _ds)).add(p.moved); return; }
     p.offset.subVectors(p.restCenter, modelCenter);
     if (k !== undefined) for (let i = 0; i < 3; i++) if (i !== k) p.offset.setComponent(i, 0);
     if (ax){ const s = p.offset.dot(ax); p.offset.copy(ax).multiplyScalar(s); }

@@ -5,10 +5,21 @@ const gltfLoader = new THREE.GLTFLoader(), stlLoader = new THREE.STLLoader();
 // (glTF extension TM_brep_faces, mesh-local metres). Registered as a plugin so the loader
 // doesn't copy it into userData — and deep-clone it for every instance of a part — but
 // hangs it once on the shared geometry.
-gltfLoader.register(parser => ({
+gltfLoader.register(parser => {
+  // Which node of the file an object is, and what that node calls it. The loader's own record is one
+  // object shared by every instance of a mesh, so it names the last instance for all of them.
+  const load = parser.loadNode.bind(parser);
+  parser.loadNode = i => load(i).then(o => {
+    const def = parser.json.nodes[i];
+    o.userData.nodeIndex = i; o.userData.name = def.name;
+    o.userData.qsProduct = def.extras && def.extras.qsProduct;
+    return o;
+  });
+  return {
   name:'TM_brep_faces',
   afterRoot(result){
     const jobs = [];
+    fileOrder(result.scene, parser);
     result.scene.traverse(o => {
       if (!o.isMesh || o.geometry.userData.brep !== undefined) return;
       const geo = o.geometry, ref = parser.associations.get(o);
@@ -25,7 +36,29 @@ gltfLoader.register(parser => ({
     });
     return Promise.all(jobs);
   }
-}));
+  };
+});
+
+// GLTFLoader attaches nodes as they finish loading, not in the file's order: put every node's children
+// back in the order of the glTF, which is the STEP's, for the assembly tree (21-tree.js). A mesh also
+// keeps its own name, the STEP product's: its node carries the name of the instance. A part with colours on
+// single faces comes as one mesh in several pieces, a THREE.Mesh each under one group: `piece` marks them.
+function fileOrder(root, parser){
+  const json = parser.json, idx = o => o.userData.nodeIndex;
+  root.traverse(o => {
+    const i = idx(o), sc = (json.scenes || [])[json.scene || 0];
+    const kids = o === root ? sc && sc.nodes : i !== undefined && json.nodes[i].children;
+    if (kids){
+      const at = new Map(kids.map((k, j) => [k, j])), pos = c => { const j = at.get(idx(c)); return j === undefined ? -1 : j; };
+      o.children.sort((a, b) => pos(a) - pos(b));      // -1: the node's own primitives stay first
+    }
+    const r = parser.associations.get(o);
+    if (!o.isMesh || !r || r.meshes === undefined) return;
+    const def = json.meshes[r.meshes];
+    o.userData.meshName = def.name;
+    if (def.primitives.length > 1){ o.userData.piece = true; o.parent.userData.meshName = def.name; }
+  });
+}
 
 // The viewer is air-gapped. tests/check_invariants.py checks every URL written
 // in source; a URL that only exists at RUNTIME -- a ?model= query, a buffer or
@@ -124,8 +157,8 @@ function afterLoad(name, bytes, ms){
       // restMatrix: where the part sits assembled. Exploding only moves it by `offset` -- which
       // includes `moved`, its own move along a picked axis -- and measurements are always taken
       // on the assembled geometry.
-      parts.push({mesh:n, name:n.name || (n.parent && n.parent.name) || ('part_'+parts.length),
-                  tris:t, visible:true, rowEl:null, edges:null, moved:new THREE.Vector3(),
+      parts.push({mesh:n, name:nodeLabel(n.userData.piece ? n.parent : n) || nodeLabel(n) || n.name || (n.parent && n.parent.name) || ('part_'+parts.length),
+                  tris:t, visible:true, rowEl:null, branches:[], edges:null, moved:new THREE.Vector3(),
                   restMatrix:n.matrixWorld.clone(), restCenter:new THREE.Vector3(), offset:new THREE.Vector3(),
                   clip:new THREE.Plane()});                     // its cut: the section plane, moved with it
     }
@@ -135,6 +168,7 @@ function afterLoad(name, bytes, ms){
     if (!g.boundingBox) g.computeBoundingBox();
     g.boundingBox.getCenter(p.restCenter).applyMatrix4(p.restMatrix);
   });
+  joinPieces();                      // the pieces of one part act as one (20-parts.js)
   bboxCached = computeBBox();
   if (bboxCached){
     const s = bboxCached.getSize(new THREE.Vector3());
@@ -154,12 +188,12 @@ function afterLoad(name, bytes, ms){
   convertMs = 0;
   $('loadtime').classList.remove('empty');
   document.title = name + ' — QuickSTEP';
-  $('stParts').textContent = parts.length;
+  $('stParts').textContent = partCount();
   $('stTris').textContent = Math.round(tris).toLocaleString();
   $('stSize').textContent = bytes > 1e6 ? (bytes/1e6).toFixed(1)+' MB' : Math.round(bytes/1e3)+' kB';
   $('drop').classList.add('hidden');
   spin(false);
-  if (parts.length > 1){ $('sidebar').classList.remove('hidden'); $('btnParts').classList.add('active'); }
+  if (partCount() > 1){ $('sidebar').classList.remove('hidden'); $('btnParts').classList.add('active'); }
   // caps get expensive on very large assemblies — start off there
   capsWanted = parts.length <= 400;
   $('btnCaps').classList.toggle('active', capsWanted);

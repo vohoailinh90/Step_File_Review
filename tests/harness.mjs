@@ -205,8 +205,9 @@ export const PAGE = 'http://127.0.0.1:8000/?model=/model.glb';
  * ships with -- no stub to keep faithful. Only what needs a GPU or a file
  * (renderer, controls, loaders) is swapped for the stubs above. The context
  * then keeps its own built-ins, so three.js's typed-array checks see one realm.
+ * `gltf: 'real'` (with real three) also keeps the vendored GLTFLoader, to load a real GLB.
  */
-export function loadViewer(modules, names = [], { three = 'stub' } = {}) {
+export function loadViewer(modules, names = [], { three = 'stub', gltf = 'stub' } = {}) {
   const real = three === 'real';
   const THREE = real ? null : makeTHREE();
   const page = new URL(PAGE);
@@ -245,6 +246,10 @@ export function loadViewer(modules, names = [], { three = 'stub' } = {}) {
                  { filename: 'vendor/three.min.js' });
     const stub = makeTHREE();
     for (const k of ['WebGLRenderer', 'OrbitControls', 'GLTFLoader', 'STLLoader']) ctx.THREE[k] = stub[k];
+    if (gltf === 'real') {
+      ctx.TextDecoder = TextDecoder;
+      runInContext(readFileSync(join(ROOT, 'vendor/GLTFLoader.js'), 'utf8'), ctx, { filename: 'vendor/GLTFLoader.js' });
+    }
     // ...but the controls' target is the real Vector3: camera.lookAt(target) asks it isVector3,
     // and the stub's would quietly turn the camera to NaN.
     const V3 = ctx.THREE.Vector3;
